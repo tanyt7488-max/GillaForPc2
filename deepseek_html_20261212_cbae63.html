@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gilla Prototype — Arm Physics</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: monospace; background: #111; }
+    #info {
+      position: absolute; top: 10px; left: 10px; color: #8f8; background: rgba(0,0,0,0.7);
+      padding: 10px 14px; border-radius: 6px; font-size: 13px; line-height: 1.6; pointer-events: none;
+      border: 1px solid #3a3;
+    }
+    #info b { color: #afa; }
+  </style>
+</head>
+<body>
+  <div id="info">
+    <b>GILLA PROTOTYPE</b><br>
+    Левая рука: <b>WASD</b> + <b>R/F</b> (вверх/вниз)<br>
+    Правая рука: <b>IJKL</b> + <b>O/U</b> (вверх/вниз)<br>
+    Мышь: обзор<br>
+    <span style="color:#888;">Отталкивайся руками от поверхностей</span>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ========== СЦЕНА ==========
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a2e);
+    scene.fog = new THREE.Fog(0x1a1a2e, 15, 45);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.2, 5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // ========== СВЕТ ==========
+    const ambient = new THREE.AmbientLight(0x404060);
+    scene.add(ambient);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(10, 20, 10);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.left = -20;
+    dirLight.shadow.camera.right = 20;
+    dirLight.shadow.camera.top = 20;
+    dirLight.shadow.camera.bottom = -20;
+    scene.add(dirLight);
+
+    const pointLight = new THREE.PointLight(0x66ff66, 0.5, 30);
+    pointLight.position.set(0, 8, 0);
+    scene.add(pointLight);
+
+    // ========== ОКРУЖЕНИЕ ==========
+    // Пол
+    const floorGeo = new THREE.PlaneGeometry(40, 40);
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x2a2a3a, roughness: 0.9 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Сетка на полу для ориентации
+    const grid = new THREE.GridHelper(40, 40, 0x44aa44, 0x333344);
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    // Стены
+    function addWall(x, y, z, w, h, d) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({ color: 0x444466, roughness: 0.8 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    }
+
+    // Периметр
+    addWall(0, 2, -20, 40, 4, 1);
+    addWall(0, 2, 20, 40, 4, 1);
+    addWall(-20, 2, 0, 1, 4, 40);
+    addWall(20, 2, 0, 1, 4, 40);
+
+    // Платформы и ящики (мелкие детали)
+    const boxes = [];
+    function addBox(x, y, z, w, h, d, color) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({ color: color || 0x666688, roughness: 0.6 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      boxes.push(mesh);
+      return mesh;
+    }
+
+    addBox(3, 0.5, 3, 2, 1, 2, 0x557755);
+    addBox(-4, 0.75, -3, 1.5, 1.5, 1.5, 0x775555);
+    addBox(0, 1, -6, 3, 2, 1, 0x555577);
+    addBox(-6, 0.4, 6, 2, 0.8, 2, 0x777755);
+    addBox(7, 1.5, -2, 1, 3, 1, 0x557777);
+    addBox(-2, 2.5, 8, 4, 0.3, 4, 0x887766); // высокая платформа
+
+    // ========== ИГРОК ==========
+    const player = {
+      pos: new THREE.Vector3(0, 1, 0),   // позиция тела
+      vel: new THREE.Vector3(0, 0, 0),   // скорость
+      radius: 0.35,
+      height: 1.6,
+      grounded: false,
+      hands: {
+        left: { pos: new THREE.Vector3(-0.4, 0.3, 0.4), mesh: null, prevPos: new THREE.Vector3() },
+        right: { pos: new THREE.Vector3(0.4, 0.3, 0.4), mesh: null, prevPos: new THREE.Vector3() }
+      }
+    };
+
+    // Визуализация рук (зелёные сферы)
+    const handMat = new THREE.MeshStandardMaterial({ color: 0x44dd44, roughness: 0.4, emissive: 0x113311 });
+    const handGeo = new THREE.SphereGeometry(0.14, 16, 16);
+
+    player.hands.left.mesh = new THREE.Mesh(handGeo, handMat.clone());
+    player.hands.left.mesh.castShadow = true;
+    scene.add(player.hands.left.mesh);
+
+    player.hands.right.mesh = new THREE.Mesh(handGeo, handMat.clone());
+    player.hands.right.mesh.castShadow = true;
+    scene.add(player.hands.right.mesh);
+
+    // Тело обезьяны (для тени/присутствия — камера от первого лица)
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a8a2a, roughness: 0.7 });
+    const bodyMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.8, 4, 8), bodyMat);
+    bodyMesh.castShadow = true;
+    scene.add(bodyMesh);
+
+    // ========== УПРАВЛЕНИЕ РУКАМИ ==========
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+    window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    // Ограничения движения рук
+    const handBounds = {
+      left:  { x: [-1.8, 0.2], y: [0.02, 2.2], z: [-1.5, 1.5] },
+      right: { x: [-0.2, 1.8], y: [0.02, 2.2], z: [-1.5, 1.5] }
+    };
+
+    // Скорость движения рук (единиц в секунду)
+    const handSpeed = 4.0;
+
+    // ========== ФИЗИКА ==========
+    const GRAVITY = -18;
+    const DRAG = 0.92;
+    const PROPULSION_FORCE = 2.8;
+
+    // Проверка коллизии руки со сценой (упрощённо: пол + стены + боксы)
+    function handCollides(pos) {
+      // Пол
+      if (pos.y <= 0.05) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
+
+      // Стены периметра
+      if (Math.abs(pos.x) > 19.5 || Math.abs(pos.z) > 19.5) {
+        const n = new THREE.Vector3();
+        if (Math.abs(pos.x) > 19.5) n.set(-Math.sign(pos.x), 0, 0);
+        else n.set(0, 0, -Math.sign(pos.z));
+        return { hit: true, normal: n };
+      }
+
+      // Боксы (AABB)
+      for (const box of boxes) {
+        const b = new THREE.Box3().setFromObject(box);
+        b.expandByScalar(0.14); // радиус руки
+        if (b.containsPoint(pos)) {
+          // Определяем нормаль по ближайшей грани
+          const center = box.position;
+          const dx = pos.x - center.x;
+          const dy = pos.y - center.y;
+          const dz = pos.z - center.z;
+          const half = new THREE.Vector3();
+          box.geometry.computeBoundingBox();
+          box.geometry.boundingBox.getSize(half).multiplyScalar(0.5);
+
+          const nx = dx / Math.max(half.x, 0.01);
+          const ny = dy / Math.max(half.y, 0.01);
+          const nz = dz / Math.max(half.z, 0.01);
+          const absN = [Math.abs(nx), Math.abs(ny), Math.abs(nz)];
+          const maxIdx = absN.indexOf(Math.max(...absN));
+
+          const normal = new THREE.Vector3();
+          if (maxIdx === 0) normal.set(Math.sign(dx), 0, 0);
+          else if (maxIdx === 1) normal.set(0, Math.sign(dy), 0);
+          else normal.set(0, 0, Math.sign(dz));
+
+          return { hit: true, normal };
+        }
+      }
+
+      return { hit: false, normal: new THREE.Vector3() };
+    }
+
+    // Проверка коллизии тела (капсула/сфера) с окружением
+    function bodyCollides(pos) {
+      if (pos.y - player.radius < 0) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
+      if (Math.abs(pos.x) > 19.5 - player.radius) {
+        return { hit: true, normal: new THREE.Vector3(-Math.sign(pos.x), 0, 0) };
+      }
+      if (Math.abs(pos.z) > 19.5 - player.radius) {
+        return { hit: true, normal: new THREE.Vector3(0, 0, -Math.sign(pos.z)) };
+      }
+      for (const box of boxes) {
+        const b = new THREE.Box3().setFromObject(box);
+        b.expandByScalar(player.radius);
+        if (b.containsPoint(pos)) {
+          // Упрощённо отталкиваем вверх/в сторону
+          return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
+        }
+      }
+      return { hit: false, normal: new THREE.Vector3() };
+    }
+
+    // ========== МЫШЬ ==========
+    let yaw = 0, pitch = 0;
+    document.addEventListener('mousemove', e => {
+      if (document.pointerLockElement) {
+        yaw -= e.movementX * 0.002;
+        pitch -= e.movementY * 0.002;
+        pitch = Math.max(-Math.PI/2.5, Math.min(Math.PI/2.5, pitch));
+      }
+    });
+    renderer.domElement.addEventListener('click', () => {
+      renderer.domElement.requestPointerLock();
+    });
+
+    // ========== АНИМАЦИОННЫЙ ЦИКЛ ==========
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      // --- Движение рук ---
+      const leftDelta = new THREE.Vector3();
+      const rightDelta = new THREE.Vector3();
+
+      // Левая рука: WASD + R/F
+      if (keys['w']) leftDelta.z -= 1;
+      if (keys['s']) leftDelta.z += 1;
+      if (keys['a']) leftDelta.x -= 1;
+      if (keys['d']) leftDelta.x += 1;
+      if (keys['r']) leftDelta.y += 1;
+      if (keys['f']) leftDelta.y -= 1;
+
+      // Правая рука: IJKL + O/U
+      if (keys['i']) rightDelta.z -= 1;
+      if (keys['k']) rightDelta.z += 1;
+      if (keys['j']) rightDelta.x -= 1;
+      if (keys['l']) rightDelta.x += 1;
+      if (keys['o']) rightDelta.y += 1;
+      if (keys['u']) rightDelta.y -= 1;
+
+      // Применяем движение с учётом скорости и ограничений
+      const moveHand = (hand, delta) => {
+        if (delta.lengthSq() === 0) return;
+
+        hand.prevPos.copy(hand.pos);
+
+        delta.normalize().multiplyScalar(handSpeed * dt);
+
+        const newPos = hand.pos.clone().add(delta);
+
+        // Ограничения по «коробке» руки относительно тела
+        const bounds = handBounds[hand === player.hands.left ? 'left' : 'right'];
+        newPos.x = Math.max(bounds.x[0], Math.min(bounds.x[1], newPos.x));
+        newPos.y = Math.max(bounds.y[0], Math.min(bounds.y[1], newPos.y));
+        newPos.z = Math.max(bounds.z[0], Math.min(bounds.z[1], newPos.z));
+
+        // Проверка столкновения руки с миром
+        const col = handCollides(newPos);
+
+        if (col.hit) {
+          // Рука коснулась поверхности — передаём импульс телу
+          const handMovement = new THREE.Vector3().subVectors(hand.pos, hand.prevPos);
+
+          // Проекция движения руки на нормаль поверхности (толчок от поверхности)
+          const pushDot = handMovement.dot(col.normal);
+
+          if (pushDot < 0) {
+            // Толкаем тело в направлении, противоположном движению руки от поверхности
+            const impulse = col.normal.clone().multiplyScalar(-pushDot * PROPULSION_FORCE);
+            player.vel.add(impulse);
+          }
+
+          // Рука останавливается на поверхности (не проходит сквозь)
+          // Позиционируем руку чуть перед поверхностью
+          hand.pos.copy(hand.prevPos);
+        } else {
+          hand.pos.copy(newPos);
+        }
+      };
+
+      moveHand(player.hands.left, leftDelta);
+      moveHand(player.hands.right, rightDelta);
+
+      // --- Физика тела ---
+      // Гравитация
+      player.vel.y += GRAVITY * dt;
+
+      // Сопротивление
+      player.vel.multiplyScalar(DRAG);
+
+      // Интеграция позиции
+      const newBodyPos = player.pos.clone().add(player.vel.clone().multiplyScalar(dt));
+
+      // Проверка коллизии тела
+      const bodyCol = bodyCollides(newBodyPos);
+      if (bodyCol.hit) {
+        if (bodyCol.normal.y > 0.5) {
+          // Приземление на пол
+          player.vel.y = Math.max(0, player.vel.y);
+          newBodyPos.y = player.radius;
+          player.grounded = true;
+        } else {
+          // Стена — гасим скорость по нормали
+          const vn = player.vel.dot(bodyCol.normal);
+          if (vn < 0) {
+            player.vel.sub(bodyCol.normal.clone().multiplyScalar(vn));
+          }
+        }
+      } else {
+        player.grounded = false;
+      }
+
+      // Ограничение падения
+      if (newBodyPos.y < player.radius) {
+        newBodyPos.y = player.radius;
+        player.vel.y = 0;
+        player.grounded = true;
+      }
+
+      player.pos.copy(newBodyPos);
+
+      // --- Обновление визуала ---
+      // Тело
+      bodyMesh.position.copy(player.pos);
+      bodyMesh.position.y = player.pos.y - 0.4; // смещение капсулы
+
+      // Руки (относительно тела)
+      player.hands.left.mesh.position.copy(player.pos).add(player.hands.left.pos);
+      player.hands.right.mesh.position.copy(player.pos).add(player.hands.right.pos);
+
+      // Камера от первого лица
+      camera.position.copy(player.pos);
+      camera.position.y += 0.5; // высота глаз
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+
+      // --- Сброс при падении ---
+      if (player.pos.y < -5) {
+        player.pos.set(0, 1, 0);
+        player.vel.set(0, 0, 0);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // Ресайз
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
