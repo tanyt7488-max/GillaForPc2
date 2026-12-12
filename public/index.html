@@ -3,48 +3,74 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gilla Online Prototype</title>
+  <title>Gilla 3D - Singleplayer</title>
   <style>
-    body { margin: 0; overflow: hidden; font-family: monospace; background: #111; }
-    #info {
-      position: absolute; top: 10px; left: 10px; color: #8f8; background: rgba(0,0,0,0.7);
-      padding: 10px 14px; border-radius: 6px; font-size: 13px; line-height: 1.6; pointer-events: none;
-      border: 1px solid #3a3; z-index: 10;
+    body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #111; color: #fff; }
+    
+    /* --- МЕНЮ --- */
+    #menu {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: linear-gradient(135deg, #1a1a2e, #16213e);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      z-index: 100; transition: opacity 0.5s;
     }
-    #info b { color: #afa; }
-    #nameModal {
-      position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
-      background: rgba(0,0,0,0.9); display: flex; flex-direction: column; 
-      justify-content: center; align-items: center; z-index: 1000; color: #8f8;
+    #menu h1 { font-size: 4rem; margin-bottom: 10px; color: #4ade80; text-shadow: 0 0 20px rgba(74, 222, 128, 0.5); }
+    #menu p { color: #aaa; margin-bottom: 40px; }
+    .maps-container { display: flex; gap: 20px; }
+    .map-btn {
+      width: 200px; height: 250px; background: #222; border: 2px solid #444; border-radius: 10px;
+      cursor: pointer; transition: all 0.3s; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      overflow: hidden; position: relative;
     }
-    #playerNameInput {
-      padding: 10px; font-size: 18px; border-radius: 5px; border: 2px solid #4a4; 
-      background: #222; color: #fff; margin-bottom: 15px; text-align: center; font-family: monospace;
+    .map-btn:hover { border-color: #4ade80; transform: translateY(-5px); box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
+    .map-btn h2 { margin: 0; z-index: 2; }
+    .map-btn span { color: #888; font-size: 0.9rem; z-index: 2; margin-top: 5px;}
+    .map-preview { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0.3; z-index: 1; }
+    
+    /* --- HUD --- */
+    #hud {
+      position: fixed; top: 20px; left: 20px; background: rgba(0,0,0,0.6); padding: 15px 20px;
+      border-radius: 8px; border-left: 4px solid #4ade80; pointer-events: none; display: none; font-size: 14px; line-height: 1.6;
     }
-    #startGameBtn {
-      padding: 10px 30px; font-size: 18px; background: #2a8a2a; color: white; 
-      border: none; border-radius: 5px; cursor: pointer; font-family: monospace;
+    #hud b { color: #4ade80; }
+    #crosshair {
+      position: fixed; top: 50%; left: 50%; width: 6px; height: 6px; background: rgba(255,255,255,0.5);
+      border-radius: 50%; transform: translate(-50%, -50%); display: none; pointer-events: none;
     }
-    #startGameBtn:hover { background: #3ba03b; }
   </style>
 </head>
 <body>
-  <div id="info">
-    <b>GILLA ONLINE</b><br>
-    Левая рука: <b>WASD</b> + <b>R/F</b><br>
-    Правая рука: <b>IJKL</b> + <b>O/U</b><br>
-    Мышь: обзор<br>
-    <span style="color:#888;">Отталкивайся руками от поверхностей</span>
+
+  <!-- Меню выбора карт -->
+  <div id="menu">
+    <h1>GILLA 3D</h1>
+    <p>Выберите локацию для тренировки</p>
+    <div class="maps-container">
+      <div class="map-btn" onclick="startGame('arena')">
+        <h2>Арена</h2>
+        <span>Классическая карта</span>
+      </div>
+      <div class="map-btn" onclick="startGame('city')">
+        <h2>Город</h2>
+        <span>Высотные здания</span>
+      </div>
+      <div class="map-btn" onclick="startGame('jungle')">
+        <h2>Джунгли</h2>
+        <span>Деревья и лианы</span>
+      </div>
+    </div>
   </div>
 
-  <!-- Окно ввода имени -->
-  <div id="nameModal">
-    <h2>Введите ваше имя</h2>
-    <input type="text" id="playerNameInput" placeholder="Ваш никнейм..." maxlength="16">
-    <button id="startGameBtn">Играть</button>
+  <!-- Интерфейс -->
+  <div id="hud">
+    <b>Управление:</b><br>
+    Левая рука: WASD + R/F<br>
+    Правая рука: IJKL + O/U<br>
+    Мышь: Обзор<br>
+    <i>Отталкивайся руками от поверхностей!</i>
   </div>
+  <div id="crosshair"></div>
 
-  <script src="/socket.io/socket.io.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -57,360 +83,341 @@
   <script type="module">
     import * as THREE from 'three';
 
-    // ========== СЕТЬ ==========
-    const socket = io();
-    let myId = null;
-    let myName = '';
-    const otherPlayers = {}; // Хранилище других игроков
-
-    // ========== СЦЕНА ==========
+    // ================= СЦЕНА =================
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1a1a2e);
-    scene.fog = new THREE.Fog(0x1a1a2e, 15, 45);
-
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(0, 1.2, 5);
-
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(renderer.domElement);
 
-    // ========== СВЕТ ==========
-    scene.add(new THREE.AmbientLight(0x404060));
-    
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    dirLight.position.set(10, 20, 10);
+    // Свет
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    dirLight.position.set(20, 40, 20);
     dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.left = -30;
+    dirLight.shadow.camera.right = 30;
+    dirLight.shadow.camera.top = 30;
+    dirLight.shadow.camera.bottom = -30;
     scene.add(dirLight);
 
-    // ========== ОКРУЖЕНИЕ ==========
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x2a2a3a, roughness: 0.9 });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    scene.add(floor);
-
-    const grid = new THREE.GridHelper(40, 40, 0x44aa44, 0x333344);
-    grid.position.y = 0.01;
-    scene.add(grid);
-
-    function addWall(x, y, z, w, h, d) {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mat = new THREE.MeshStandardMaterial({ color: 0x444466, roughness: 0.8 });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-      return mesh;
-    }
-
-    addWall(0, 2, -20, 40, 4, 1);
-    addWall(0, 2, 20, 40, 4, 1);
-    addWall(-20, 2, 0, 1, 4, 40);
-    addWall(20, 2, 0, 1, 4, 40);
-
-    const boxes = [];
-    function addBox(x, y, z, w, h, d, color) {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mat = new THREE.MeshStandardMaterial({ color: color || 0x666688, roughness: 0.6 });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-      boxes.push(mesh);
-      return mesh;
-    }
-
-    addBox(3, 0.5, 3, 2, 1, 2, 0x557755);
-    addBox(-4, 0.75, -3, 1.5, 1.5, 1.5, 0x775555);
-    addBox(0, 1, -6, 3, 2, 1, 0x555577);
-
-    // ========== ИГРОК ==========
+    // ================= ИГРОК =================
     const player = {
       pos: new THREE.Vector3(0, 1, 0),
       vel: new THREE.Vector3(0, 0, 0),
       radius: 0.35,
       grounded: false,
+      group: new THREE.Group(),
       hands: {
-        left: { pos: new THREE.Vector3(-0.4, 0.3, 0.4), mesh: null, prevPos: new THREE.Vector3() },
-        right: { pos: new THREE.Vector3(0.4, 0.3, 0.4), mesh: null, prevPos: new THREE.Vector3() }
+        left: { pos: new THREE.Vector3(-0.5, 0.5, 0.8), mesh: null, prevPos: new THREE.Vector3() },
+        right: { pos: new THREE.Vector3(0.5, 0.5, 0.8), mesh: null, prevPos: new THREE.Vector3() }
       }
     };
+    scene.add(player.group);
 
+    // Тело обезьяны (видимое)
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a8a2a, roughness: 0.8 });
+    const bodyMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.6, 4, 8), bodyMat);
+    bodyMesh.castShadow = true;
+    player.group.add(bodyMesh);
+
+    // Руки (зеленые сферы с "пальцами")
     const handMat = new THREE.MeshStandardMaterial({ color: 0x44dd44, roughness: 0.4, emissive: 0x113311 });
-    const handGeo = new THREE.SphereGeometry(0.14, 16, 16);
-
+    const handGeo = new THREE.SphereGeometry(0.15, 16, 16);
+    
     player.hands.left.mesh = new THREE.Mesh(handGeo, handMat);
     player.hands.left.mesh.castShadow = true;
-    scene.add(player.hands.left.mesh);
+    player.group.add(player.hands.left.mesh);
 
     player.hands.right.mesh = new THREE.Mesh(handGeo, handMat);
     player.hands.right.mesh.castShadow = true;
-    scene.add(player.hands.right.mesh);
+    player.group.add(player.hands.right.mesh);
 
-    // ========== УПРАВЛЕНИЕ ==========
+    // ================= ФИЗИКА И КАРТА =================
+    let colliders = []; // Массив коробок для столкновений
+
+    function clearMap() {
+      // Очищаем старые объекты (кроме игрока)
+      for (let i = scene.children.length - 1; i >= 0; i--) {
+        const child = scene.children[i];
+        if (child !== player.group && child !== ambientLight && child !== dirLight && child.type !== 'GridHelper') {
+          scene.remove(child);
+        }
+      }
+      colliders = [];
+    }
+
+    function createBox(x, y, z, w, h, d, color, isCollider = true) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.7 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      
+      if (isCollider) {
+        const box = new THREE.Box3().setFromObject(mesh);
+        colliders.push(box);
+      }
+      return mesh;
+    }
+
+    // --- Генераторы карт ---
+    const maps = {
+      arena: () => {
+        scene.background = new THREE.Color(0x1a1a2e);
+        scene.fog = new THREE.Fog(0x1a1a2e, 20, 60);
+        // Пол
+        createBox(0, -0.5, 0, 50, 1, 50, 0x2a2a3a);
+        // Стены
+        createBox(0, 5, -25, 50, 10, 1, 0x444466);
+        createBox(0, 5, 25, 50, 10, 1, 0x444466);
+        createBox(-25, 5, 0, 1, 10, 50, 0x444466);
+        createBox(25, 5, 0, 1, 10, 50, 0x444466);
+        // Платформы
+        createBox(5, 1, 5, 4, 2, 4, 0x557755);
+        createBox(-5, 2, -5, 3, 4, 3, 0x775555);
+        createBox(0, 3, -10, 6, 6, 2, 0x555577);
+      },
+      city: () => {
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 30, 100);
+        // Пол (асфальт)
+        createBox(0, -0.5, 0, 100, 1, 100, 0x333333);
+        // Здания
+        for(let i = 0; i < 15; i++) {
+          const h = 10 + Math.random() * 30;
+          const w = 4 + Math.random() * 6;
+          const d = 4 + Math.random() * 6;
+          const x = (Math.random() - 0.5) * 80;
+          const z = (Math.random() - 0.5) * 80;
+          createBox(x, h/2, z, w, h, d, 0x555566);
+        }
+        // Машина (декор)
+        createBox(0, 0.5, 0, 2, 1, 4, 0xff3333);
+      },
+      jungle: () => {
+        scene.background = new THREE.Color(0x2e4a2e);
+        scene.fog = new THREE.Fog(0x2e4a2e, 10, 50);
+        // Земля
+        createBox(0, -0.5, 0, 60, 1, 60, 0x3e2723);
+        // Деревья (стволы)
+        for(let i = 0; i < 20; i++) {
+          const x = (Math.random() - 0.5) * 50;
+          const z = (Math.random() - 0.5) * 50;
+          if (Math.abs(x) < 3 && Math.abs(z) < 3) continue; // Не спавним на игроке
+          createBox(x, 5, z, 1.5, 10, 1.5, 0x5d4037);
+          // Кроны (просто сферы)
+          const leaves = new THREE.Mesh(new THREE.SphereGeometry(3, 8, 8), new THREE.MeshStandardMaterial({ color: 0x2e7d32 }));
+          leaves.position.set(x, 11, z);
+          leaves.castShadow = true;
+          scene.add(leaves);
+        }
+        // Платформы-ветки
+        createBox(0, 3, -5, 5, 0.5, 2, 0x5d4037);
+        createBox(5, 5, 2, 2, 0.5, 5, 0x5d4037);
+      }
+    };
+
+    // ================= УПРАВЛЕНИЕ =================
     const keys = {};
+    let isPlaying = false;
+    let yaw = 0, pitch = 0;
+
+    // Обработка клавиатуры (исправляем баг с фокусом)
     document.addEventListener('keydown', (e) => {
-        if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
-        keys[e.code] = true;
+      if(!isPlaying) return;
+      if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+      keys[e.code] = true;
     });
     document.addEventListener('keyup', (e) => keys[e.code] = false);
     window.addEventListener('blur', () => { for (let k in keys) keys[k] = false; });
 
-    const handBounds = {
-      left:  { x: [-1.8, 0.2], y: [0.02, 2.2], z: [-1.5, 1.5] },
-      right: { x: [-0.2, 1.8], y: [0.02, 2.2], z: [-1.5, 1.5] }
-    };
-    const handSpeed = 4.0;
-
-    let yaw = 0, pitch = 0;
+    // Мышь
     document.addEventListener('mousemove', e => {
       if (document.pointerLockElement) {
         yaw -= e.movementX * 0.002;
         pitch -= e.movementY * 0.002;
-        pitch = Math.max(-Math.PI/2.5, Math.min(Math.PI/2.5, pitch));
+        pitch = Math.max(-Math.PI/2.2, Math.min(Math.PI/2.2, pitch));
       }
     });
-    renderer.domElement.addEventListener('click', () => renderer.domElement.requestPointerLock());
 
-    // ========== ФИЗИКА ==========
-    const GRAVITY = -18;
-    const DRAG = 0.92;
-    const PROPULSION_FORCE = 2.8;
+    // ================= ФИЗИКА =================
+    const GRAVITY = -20;
+    const DRAG = 0.9;
+    const PROPULSION_FORCE = 3.5;
 
-    function handCollides(pos) {
-      if (pos.y <= 0.05) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
-      if (Math.abs(pos.x) > 19.5 || Math.abs(pos.z) > 19.5) {
-        const n = new THREE.Vector3();
-        if (Math.abs(pos.x) > 19.5) n.set(-Math.sign(pos.x), 0, 0);
-        else n.set(0, 0, -Math.sign(pos.z));
-        return { hit: true, normal: n };
-      }
-      for (const box of boxes) {
-        const b = new THREE.Box3().setFromObject(box);
-        b.expandByScalar(0.14);
-        if (b.containsPoint(pos)) {
-          const center = box.position;
-          const dx = pos.x - center.x, dy = pos.y - center.y, dz = pos.z - center.z;
-          const half = new THREE.Vector3();
-          box.geometry.computeBoundingBox();
-          box.geometry.boundingBox.getSize(half).multiplyScalar(0.5);
-          const nx = dx / Math.max(half.x, 0.01), ny = dy / Math.max(half.y, 0.01), nz = dz / Math.max(half.z, 0.01);
+    function checkHandCollision(pos) {
+      // 1. Пол
+      if (pos.y <= 0.1) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
+      
+      // 2. Проверка по всем коллайдерам
+      for (const box of colliders) {
+        if (box.containsPoint(pos)) {
+          // Вычисляем нормаль выталкивания (упрощенно)
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3());
+          const dx = pos.x - center.x;
+          const dy = pos.y - center.y;
+          const dz = pos.z - center.z;
+          
+          const nx = dx / (size.x / 2);
+          const ny = dy / (size.y / 2);
+          const nz = dz / (size.z / 2);
+          
           const absN = [Math.abs(nx), Math.abs(ny), Math.abs(nz)];
           const maxIdx = absN.indexOf(Math.max(...absN));
+          
           const normal = new THREE.Vector3();
           if (maxIdx === 0) normal.set(Math.sign(dx), 0, 0);
           else if (maxIdx === 1) normal.set(0, Math.sign(dy), 0);
           else normal.set(0, 0, Math.sign(dz));
+          
           return { hit: true, normal };
         }
       }
       return { hit: false, normal: new THREE.Vector3() };
     }
 
-    function bodyCollides(pos) {
+    function checkBodyCollision(pos) {
       if (pos.y - player.radius < 0) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
-      if (Math.abs(pos.x) > 19.5 - player.radius) return { hit: true, normal: new THREE.Vector3(-Math.sign(pos.x), 0, 0) };
-      if (Math.abs(pos.z) > 19.5 - player.radius) return { hit: true, normal: new THREE.Vector3(0, 0, -Math.sign(pos.z)) };
-      for (const box of boxes) {
-        const b = new THREE.Box3().setFromObject(box);
-        b.expandByScalar(player.radius);
-        if (b.containsPoint(pos)) return { hit: true, normal: new THREE.Vector3(0, 1, 0) };
+      for (const box of colliders) {
+        const expandedBox = box.clone().expandByScalar(player.radius);
+        if (expandedBox.containsPoint(pos)) {
+          return { hit: true, normal: new THREE.Vector3(0, 1, 0) }; // Упрощенно
+        }
       }
       return { hit: false, normal: new THREE.Vector3() };
     }
 
-    // ========== ИНИЦИАЛИЗАЦИЯ ИМЕНИ ==========
-    const nameModal = document.getElementById('nameModal');
-    const nameInput = document.getElementById('playerNameInput');
-    const startBtn = document.getElementById('startGameBtn');
-    
-    // Восстанавливаем имя из памяти
-    const savedName = localStorage.getItem('gillaPlayerName');
-    if (savedName) nameInput.value = savedName;
+    // ================= ЗАПУСК ИГРЫ =================
+    window.startGame = (mapName) => {
+      clearMap();
+      maps[mapName]();
+      
+      // Сброс игрока
+      player.pos.set(0, 2, 0);
+      player.vel.set(0, 0, 0);
+      player.hands.left.pos.set(-0.5, 0.5, 0.8);
+      player.hands.right.pos.set(0.5, 0.5, 0.8);
+      yaw = 0; pitch = 0;
 
-    startBtn.addEventListener('click', () => {
-      const name = nameInput.value.trim();
-      if (!name) { alert('Введите имя!'); return; }
+      document.getElementById('menu').style.display = 'none';
+      document.getElementById('hud').style.display = 'block';
+      document.getElementById('crosshair').style.display = 'block';
       
-      myName = name;
-      localStorage.setItem('gillaPlayerName', myName);
-      nameModal.style.display = 'none';
-      
-      // Отправляем имя на сервер
-      socket.emit('join', myName);
-      
-      // Захватываем мышь
+      isPlaying = true;
       renderer.domElement.requestPointerLock();
-    });
+    };
 
-    // ========== СЕТЕВАЯ ЛОГИКА ==========
-    socket.on('connect', () => {
-      myId = socket.id;
-    });
-
-    // Обновление списка игроков (кто зашёл/вышел)
-    socket.on('playersUpdate', (players) => {
-      // Удаляем тех, кто вышел
-      for (let id in otherPlayers) {
-        if (!players[id]) {
-          scene.remove(otherPlayers[id].mesh);
-          scene.remove(otherPlayers[id].nameSprite);
-          delete otherPlayers[id];
-        }
-      }
-    });
-
-    // Когда другой игрок движется
-    socket.on('playerMoved', (data) => {
-      if (data.id === myId) return; // Игнорируем себя
-
-      // Если игрока ещё нет, создаём ему меш
-      if (!otherPlayers[data.id]) {
-        const bodyGeo = new THREE.CapsuleGeometry(0.3, 0.8, 4, 8);
-        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a8a2a, roughness: 0.7 });
-        const mesh = new THREE.Mesh(bodyGeo, bodyMat);
-        mesh.castShadow = true;
-        scene.add(mesh);
-
-        // Создаём текст с именем (используем Canvas)
-        const canvas = document.createElement('canvas');
-        canvas.width = 256; canvas.height = 64;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = 'rgba(0,0,0,0.7)';
-        ctx.fillRect(0, 0, 256, 64);
-        ctx.font = 'bold 28px monospace';
-        ctx.fillStyle = '#44ff44';
-        ctx.textAlign = 'center';
-        ctx.fillText(data.name, 128, 42);
-        
-        const texture = new THREE.CanvasTexture(canvas);
-        const spriteMat = new THREE.SpriteMaterial({ map: texture, depthTest: false });
-        const nameSprite = new THREE.Sprite(spriteMat);
-        nameSprite.scale.set(2, 0.5, 1);
-        nameSprite.position.y = 1.2;
-        scene.add(nameSprite);
-
-        otherPlayers[data.id] = { mesh, nameSprite };
-      }
-
-      // Обновляем позицию
-      const p = otherPlayers[data.id];
-      p.mesh.position.set(data.x, data.y - 0.4, data.z);
-      p.mesh.rotation.y = data.rotationY;
-      
-      p.nameSprite.position.set(data.x, data.y + 0.8, data.z);
-    });
-
-    // ========== АНИМАЦИОННЫЙ ЦИКЛ ==========
+    // ================= АНИМАЦИЯ =================
     const clock = new THREE.Clock();
+    const handBounds = {
+      left:  { x: [-1.5, 0], y: [0, 2], z: [-1, 1.5] },
+      right: { x: [0, 1.5], y: [0, 2], z: [-1, 1.5] }
+    };
+    const handSpeed = 5.0;
 
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
 
-      // --- Движение рук ---
-      const leftDelta = new THREE.Vector3();
-      const rightDelta = new THREE.Vector3();
+      if (isPlaying) {
+        // --- Движение рук ---
+        const leftDelta = new THREE.Vector3();
+        const rightDelta = new THREE.Vector3();
 
-      // Левая рука: WASD + R/F
-      if (keys['KeyW']) leftDelta.z -= 1;
-      if (keys['KeyS']) leftDelta.z += 1;
-      if (keys['KeyA']) leftDelta.x -= 1;
-      if (keys['KeyD']) leftDelta.x += 1;
-      if (keys['KeyR']) leftDelta.y += 1;
-      if (keys['KeyF']) leftDelta.y -= 1;
+        if (keys['KeyW']) leftDelta.z -= 1;
+        if (keys['KeyS']) leftDelta.z += 1;
+        if (keys['KeyA']) leftDelta.x -= 1;
+        if (keys['KeyD']) leftDelta.x += 1;
+        if (keys['KeyR']) leftDelta.y += 1;
+        if (keys['KeyF']) leftDelta.y -= 1;
 
-      // Правая рука: IJKL + O/U
-      if (keys['KeyI']) rightDelta.z -= 1;
-      if (keys['KeyK']) rightDelta.z += 1;
-      if (keys['KeyJ']) rightDelta.x -= 1;
-      if (keys['KeyL']) rightDelta.x += 1;
-      if (keys['KeyO']) rightDelta.y += 1;
-      if (keys['KeyU']) rightDelta.y -= 1;
+        if (keys['KeyI']) rightDelta.z -= 1;
+        if (keys['KeyK']) rightDelta.z += 1;
+        if (keys['KeyJ']) rightDelta.x -= 1;
+        if (keys['KeyL']) rightDelta.x += 1;
+        if (keys['KeyO']) rightDelta.y += 1;
+        if (keys['KeyU']) rightDelta.y -= 1;
 
-      const moveHand = (hand, delta, isLeft) => {
-        if (delta.lengthSq() === 0) return;
-        hand.prevPos.copy(hand.pos);
-        delta.normalize().multiplyScalar(handSpeed * dt);
-        const newPos = hand.pos.clone().add(delta);
-        
-        const bounds = isLeft ? handBounds.left : handBounds.right;
-        newPos.x = Math.max(bounds.x[0], Math.min(bounds.x[1], newPos.x));
-        newPos.y = Math.max(bounds.y[0], Math.min(bounds.y[1], newPos.y));
-        newPos.z = Math.max(bounds.z[0], Math.min(bounds.z[1], newPos.z));
+        const moveHand = (hand, delta, isLeft) => {
+          if (delta.lengthSq() === 0) return;
+          hand.prevPos.copy(hand.pos);
+          delta.normalize().multiplyScalar(handSpeed * dt);
+          
+          // Переводим движение мыши в мировые координаты для рук
+          const worldDelta = delta.clone().applyAxisAngle(new THREE.Vector3(0,1,0), yaw);
+          const newPos = hand.pos.clone().add(worldDelta);
+          
+          const bounds = isLeft ? handBounds.left : handBounds.right;
+          newPos.x = Math.max(bounds.x[0], Math.min(bounds.x[1], newPos.x));
+          newPos.y = Math.max(bounds.y[0], Math.min(bounds.y[1], newPos.y));
+          newPos.z = Math.max(bounds.z[0], Math.min(bounds.z[1], newPos.z));
 
-        const col = handCollides(newPos);
-        if (col.hit) {
-          const handMovement = new THREE.Vector3().subVectors(hand.pos, hand.prevPos);
-          const pushDot = handMovement.dot(col.normal);
-          if (pushDot < 0) {
-            const impulse = col.normal.clone().multiplyScalar(-pushDot * PROPULSION_FORCE);
-            player.vel.add(impulse);
+          const col = checkHandCollision(newPos.clone().add(player.pos));
+          if (col.hit) {
+            const handMovement = new THREE.Vector3().subVectors(hand.pos, hand.prevPos);
+            const pushDot = handMovement.dot(col.normal);
+            if (pushDot < 0) {
+              const impulse = col.normal.clone().multiplyScalar(-pushDot * PROPULSION_FORCE);
+              player.vel.add(impulse);
+            }
+            hand.pos.copy(hand.prevPos);
+          } else {
+            hand.pos.copy(newPos);
           }
-          hand.pos.copy(hand.prevPos);
+        };
+
+        moveHand(player.hands.left, leftDelta, true);
+        moveHand(player.hands.right, rightDelta, false);
+
+        // --- Физика тела ---
+        player.vel.y += GRAVITY * dt;
+        player.vel.multiplyScalar(DRAG);
+        
+        const newBodyPos = player.pos.clone().add(player.vel.clone().multiplyScalar(dt));
+        const bodyCol = checkBodyCollision(newBodyPos);
+        
+        if (bodyCol.hit) {
+          if (bodyCol.normal.y > 0.5) {
+            player.vel.y = Math.max(0, player.vel.y);
+            newBodyPos.y = player.radius;
+            player.grounded = true;
+          } else {
+            const vn = player.vel.dot(bodyCol.normal);
+            if (vn < 0) player.vel.sub(bodyCol.normal.clone().multiplyScalar(vn));
+          }
         } else {
-          hand.pos.copy(newPos);
+          player.grounded = false;
         }
-      };
 
-      moveHand(player.hands.left, leftDelta, true);
-      moveHand(player.hands.right, rightDelta, false);
-
-      // --- Физика тела ---
-      player.vel.y += GRAVITY * dt;
-      player.vel.multiplyScalar(DRAG);
-      const newBodyPos = player.pos.clone().add(player.vel.clone().multiplyScalar(dt));
-
-      const bodyCol = bodyCollides(newBodyPos);
-      if (bodyCol.hit) {
-        if (bodyCol.normal.y > 0.5) {
-          player.vel.y = Math.max(0, player.vel.y);
+        // Ограничение падения
+        if (newBodyPos.y < player.radius) {
           newBodyPos.y = player.radius;
+          player.vel.y = 0;
           player.grounded = true;
-        } else {
-          const vn = player.vel.dot(bodyCol.normal);
-          if (vn < 0) player.vel.sub(bodyCol.normal.clone().multiplyScalar(vn));
         }
-      } else {
-        player.grounded = false;
-      }
+        player.pos.copy(newBodyPos);
 
-      if (newBodyPos.y < player.radius) {
-        newBodyPos.y = player.radius;
-        player.vel.y = 0;
-        player.grounded = true;
-      }
-      player.pos.copy(newBodyPos);
+        // --- Визуал ---
+        // Тело
+        player.group.position.copy(player.pos);
+        // Камера (вид от третьего лица)
+        const camOffset = new THREE.Vector3(0, 1.2, 3.5);
+        camOffset.applyAxisAngle(new THREE.Vector3(0,1,0), yaw);
+        camera.position.copy(player.pos).add(camOffset);
+        camera.lookAt(player.pos.clone().add(new THREE.Vector3(0, 0.5, 0)));
 
-      // --- Обновление визуала (свои руки) ---
-      player.hands.left.mesh.position.copy(player.pos).add(player.hands.left.pos);
-      player.hands.right.mesh.position.copy(player.pos).add(player.hands.right.pos);
-
-      // --- Камера ---
-      camera.position.copy(player.pos);
-      camera.position.y += 0.5;
-      camera.rotation.order = 'YXZ';
-      camera.rotation.y = yaw;
-      camera.rotation.x = pitch;
-
-      // --- Отправка позиции на сервер ---
-      if (myId && nameModal.style.display === 'none') {
-        socket.emit('move', { 
-          x: player.pos.x, 
-          y: player.pos.y, 
-          z: player.pos.z,
-          rotationY: yaw 
-        });
-      }
-
-      if (player.pos.y < -5) {
-        player.pos.set(0, 1, 0);
-        player.vel.set(0, 0, 0);
+        // Руки
+        player.hands.left.mesh.position.copy(player.hands.left.pos);
+        player.hands.right.mesh.position.copy(player.hands.right.pos);
       }
 
       renderer.render(scene, camera);
@@ -420,6 +427,16 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Выход из игры по Escape
+    document.addEventListener('pointerlockchange', () => {
+      if (!document.pointerLockElement && isPlaying) {
+        isPlaying = false;
+        document.getElementById('menu').style.display = 'flex';
+        document.getElementById('hud').style.display = 'none';
+        document.getElementById('crosshair').style.display = 'none';
+      }
     });
 
     animate();
